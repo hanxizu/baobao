@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>车险机器人 - 管理后台</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; padding: 20px; }
+    .container { max-width: 1400px; margin: 0 auto; }
+    h1 { color: #333; margin-bottom: 20px; }
+    .card { background: white; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+    .card-header h2 { font-size: 18px; color: #666; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px; }
+    .stat { background: #f8f9fa; padding: 15px; border-radius: 6px; text-align: center; }
+    .stat-value { font-size: 32px; font-weight: bold; color: #2563eb; }
+    .stat-label { color: #666; font-size: 14px; margin-top: 5px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
+    th { background: #f8f9fa; font-weight: 600; color: #555; }
+    .status { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+    .status-pending { background: #fef3c7; color: #92400e; }
+    .status-quoting { background: #dbeafe; color: #1e40af; }
+    .status-quoted { background: #d1fae5; color: #065f46; }
+    .status-closed { background: #f3f4f6; color: #4b5563; }
+    .btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; background: #e5e7eb; color: #374151; }
+    .btn-primary { background: #2563eb; color: white; }
+    .btn-danger { background: #dc2626; color: white; }
+    .btn:hover { opacity: 0.9; }
+    .token-input { margin-bottom: 20px; }
+    .token-input input { width: 300px; padding: 10px; border: 1px solid #ddd; border-radius: 6px; }
+    .hidden { display: none; }
+    .refresh-time { color: #999; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🚗 车险自动报价系统 - 管理后台</h1>
+    
+    <div id="loginSection" class="card">
+      <div class="card-header"><h2>🔐 登录</h2></div>
+      <div class="token-input">
+        <input type="password" id="tokenInput" placeholder="输入 Admin Token" />
+        <button class="btn btn-primary" onclick="login()">登录</button>
+      </div>
+    </div>
+
+    <div id="mainContent" class="hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2>📊 系统状态</h2>
+          <span class="refresh-time" id="lastRefresh"></span>
+        </div>
+        <div class="stats" id="statsContainer">
+          <div class="stat"><div class="stat-value" id="pendingTasks">-</div><div class="stat-label">待处理任务</div></div>
+          <div class="stat"><div class="stat-value" id="imageCount">-</div><div class="stat-label">缓存图片</div></div>
+          <div class="stat"><div class="stat-value" id="ocrProvider">-</div><div class="stat-label">OCR 主供应商</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>📋 任务列表</h2>
+          <div>
+            <select id="statusFilter" onchange="loadTasks()">
+              <option value="">全部状态</option>
+              <option value="pending">待处理</option>
+              <option value="quoting">报价中</option>
+              <option value="quoted">已报价</option>
+              <option value="closed">已关闭</option>
+            </select>
+            <button class="btn" onclick="loadTasks()">刷新</button>
+            <button class="btn btn-primary" onclick="clearImageCache()">清理缓存</button>
+            <button class="btn btn-danger" onclick="logout()">退出</button>
+          </div>
+        </div>
+        <table id="tasksTable">
+          <thead>
+            <tr>
+              <th>任务ID</th>
+              <th>车牌</th>
+              <th>车主</th>
+              <th>险种</th>
+              <th>状态</th>
+              <th>创建时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="tasksBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let token = localStorage.getItem('adminToken') || '';
+    
+    async function api(path, options = {}) {
+      const res = await fetch('/admin' + path, {
+        ...options,
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          ...options.headers,
+        },
+      });
+      if (res.status === 401) { logout(); throw new Error('Unauthorized'); }
+      return res.json();
+    }
+
+    function login() {
+      token = document.getElementById('tokenInput').value;
+      localStorage.setItem('adminToken', token);
+      checkAuth();
+    }
+
+    function logout() {
+      localStorage.removeItem('adminToken');
+      token = '';
+      document.getElementById('loginSection').classList.remove('hidden');
+      document.getElementById('mainContent').classList.add('hidden');
+    }
+
+    async function checkAuth() {
+      try {
+        await api('/status');
+        document.getElementById('loginSection').classList.add('hidden');
+        document.getElementById('mainContent').classList.remove('hidden');
+        loadStatus();
+        loadTasks();
+        setInterval(loadStatus, 30000);
+        setInterval(loadTasks, 60000);
+      } catch {
+        logout();
+      }
+    }
+
+    async function loadStatus() {
+      try {
+        const data = await api('/status');
+        document.getElementById('pendingTasks').textContent = data.pendingTasks || 0;
+        document.getElementById('imageCount').textContent = data.imageStore?.totalImages || 0;
+        document.getElementById('ocrProvider').textContent = data.ocrProviders?.primary || '-';
+        document.getElementById('lastRefresh').textContent = new Date().toLocaleTimeString();
+      } catch (e) { console.error(e); }
+    }
+
+    async function loadTasks() {
+      try {
+        const status = document.getElementById('statusFilter').value;
+        const url = status ? `/tasks?status=${status}` : '/tasks';
+        const tasks = await api(url);
+        const tbody = document.getElementById('tasksBody');
+        tbody.innerHTML = tasks.map(t => `
+          <tr>
+            <td><code>${t.display_id || t.id.slice(0,8)}</code></td>
+            <td>${t.plate || '-'}</td>
+            <td>${t.owner_name || '-'}</td>
+            <td>${t.combos?.length || 0} 种</td>
+            <td><span class="status status-${t.status}">${t.status}</span></td>
+            <td>${new Date(t.created_at).toLocaleString()}</td>
+            <td><button class="btn" onclick="viewTask('${t.id}')">详情</button></td>
+          </tr>
+        `).join('');
+      } catch (e) { console.error(e); }
+    }
+
+    async function viewTask(id) {
+      try {
+        const data = await api(`/tasks/${id}`);
+        alert(JSON.stringify(data, null, 2));
+      } catch (e) { alert('加载失败'); }
+    }
+
+    async function clearImageCache() {
+      if (confirm('确定清理所有图片缓存？')) {
+        await api('/image-store/clear', { method: 'POST' });
+        loadStatus();
+      }
+    }
+
+    if (token) checkAuth();
+  </script>
+</body>
+</html>

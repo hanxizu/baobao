@@ -1,0 +1,96 @@
+import OcrClient, * as $Ocr from '@alicloud/ocr20191230';
+import * as $OpenApi from '@alicloud/openapi-client';
+import * as $Util from '@alicloud/tea-util';
+import { OcrProvider, OcrResult, ImageType } from './types.js';
+import { logger } from '../../utils/logger.js';
+
+export class AliyunOcrProvider implements OcrProvider {
+  name = 'aliyun';
+  private client: OcrClient;
+
+  constructor() {
+    const config = new $OpenApi.Config({
+      accessKeyId: process.env.ALIYUN_ACCESS_KEY!,
+      accessKeySecret: process.env.ALIYUN_ACCESS_SECRET!,
+      regionId: process.env.ALIYUN_REGION || 'cn-shanghai',
+    });
+    this.client = new OcrClient(config);
+  }
+
+  async recognize(type: ImageType, base64: string): Promise<OcrResult> {
+    if (type === 'license') {
+      return this.recognizeLicense(base64);
+    }
+    if (type === 'id_card') {
+      return this.recognizeIdCard(base64);
+    }
+    // 其他类型走通用识别
+    const rawText = await this.recognizeGeneral(base64);
+    return { provider: this.name, raw_text: rawText };
+  }
+
+  async recognizeLicense(base64: string): Promise<OcrResult> {
+    try {
+      const request = new $Ocr.RecognizeVehicleLicenseRequest({
+        imageURL: `data:image/jpeg;base64,${base64.replace(/^data:image\/\w+;base64,/, '')}`,
+      });
+      const runtime = new $Util.RuntimeOptions({});
+      const response = await this.client.recognizeVehicleLicenseWithOptions(request, runtime);
+
+      const data = response.body.data;
+      const face = data?.face;
+      const result: OcrResult = {
+        provider: this.name,
+        plate: face?.plateNumber || undefined,
+        owner_name: face?.owner || undefined,
+        license_issue_date: face?.registerDate || undefined,
+        vehicle_type_raw: face?.vehicleType || undefined,
+        use_nature_raw: face?.useCharacter || undefined,
+      };
+
+      logger.info('Aliyun OCR license success', { plate: result.plate });
+      return result;
+    } catch (error) {
+      logger.error('Aliyun OCR license failed', { error });
+      throw error;
+    }
+  }
+
+  async recognizeIdCard(base64: string): Promise<OcrResult> {
+    try {
+      const request = new $Ocr.RecognizeIdentityCardRequest({
+        imageURL: `data:image/jpeg;base64,${base64.replace(/^data:image\/\w+;base64,/, '')}`,
+        side: 'face',
+      });
+      const runtime = new $Util.RuntimeOptions({});
+      const response = await this.client.recognizeIdentityCardWithOptions(request, runtime);
+
+      const data = response.body.data;
+      const face = data?.face;
+      return {
+        provider: this.name,
+        id_name: face?.name || undefined,
+        id_number: face?.idNumber || undefined,
+      };
+    } catch (error) {
+      logger.error('Aliyun OCR id_card failed', { error });
+      throw error;
+    }
+  }
+
+  async recognizeGeneral(base64: string): Promise<string> {
+    try {
+      const request = new $Ocr.RecognizeGeneralRequest({
+        imageURL: `data:image/jpeg;base64,${base64.replace(/^data:image\/\w+;base64,/, '')}`,
+      });
+      const runtime = new $Util.RuntimeOptions({});
+      const response = await this.client.recognizeGeneralWithOptions(request, runtime);
+
+      const texts = response.body.data?.content || '';
+      return texts;
+    } catch (error) {
+      logger.error('Aliyun OCR general failed', { error });
+      throw error;
+    }
+  }
+}
